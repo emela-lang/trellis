@@ -1,7 +1,9 @@
 // The layout and the keys, without a terminal: `node --test test/screen.test.mjs`.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ScreenDocument, caretOf, columns, encode, hit, layout, plain } from "../src/screen.mjs";
+import { caretOf, encode, hit, layout, plain } from "../src/layout.mjs";
+import { ScreenDocument } from "../src/screen.mjs";
+import { columns } from "../src/text.mjs";
 import { Keys, checkName, shownName } from "../src/keys.mjs";
 import { Input } from "../src/terminal.mjs";
 
@@ -54,12 +56,6 @@ test("the later rule of the sheet wins, and leaves what it does not say", () => 
   assert.equal(encode(layout(d, 80, 24)[0], false), "\x1b[0;1mx\x1b[0m");
 });
 
-test("what does not fit is cut off, and not in the middle of a character", () => {
-  const d = document();
-  show(d, h(d, "p", {}, "a牛乳"), h(d, "p", {}, "b"), h(d, "p", {}, "c"));
-  assert.deepEqual(lines(d, 4, 2), ["a牛", "b"]);
-});
-
 test("a text cannot send a sequence to the terminal", () => {
   const d = document();
   show(d, h(d, "p", {}, "a\x1b[2Jb\x9bc\nd"), h(d, "pre", {}, "a\nb"));
@@ -78,11 +74,11 @@ test("the caret and a click count columns", () => {
   d.focus = field;
   const at = layout(d, 80, 24);
   assert.deepEqual(caretOf(at), { x: 3, y: 0 });
-  assert.equal(hit(at, 24, 0), null);
-  assert.equal(hit(at, 25, 0), button);
-  assert.equal(hit(at, 30, 0), button);
-  assert.equal(hit(at, 31, 0), null);
-  assert.equal(hit(at, 0, 5), null);
+  assert.ok(hit(at, 24, 0) === null);
+  assert.ok(hit(at, 25, 0) === button);
+  assert.ok(hit(at, 30, 0) === button);
+  assert.ok(hit(at, 31, 0) === null);
+  assert.ok(hit(at, 0, 5) === null);
 });
 
 test("a long field shows the part with the caret", () => {
@@ -144,13 +140,13 @@ test("Tab goes around, and passes what is disabled", () => {
   show(d, a, b, c);
   const input = new Input(d);
   input.refocus();
-  assert.equal(d.focus, a);
+  assert.ok(d.focus === a);
   input.key("tab");
-  assert.equal(d.focus, c);
+  assert.ok(d.focus === c);
   input.key("tab");
-  assert.equal(d.focus, a);
+  assert.ok(d.focus === a);
   input.key("shift+tab");
-  assert.equal(d.focus, c);
+  assert.ok(d.focus === c);
 });
 
 test("the focus stays on what is disabled, and goes on when it is gone", () => {
@@ -163,11 +159,11 @@ test("the focus stays on what is disabled, and goes on when it is gone", () => {
   assert.equal(clicks, 1);
   b.setAttribute("disabled", "");
   input.key("enter");
-  assert.equal(d.focus, b);
+  assert.ok(d.focus === b);
   assert.equal(clicks, 1);
   b.remove();
   input.refocus();
-  assert.equal(d.focus, c);
+  assert.ok(d.focus === c);
 });
 
 test("Enter submits the form, unless its button is disabled", () => {
@@ -197,13 +193,13 @@ test("nodes are linked in the order they were put", () => {
   root.insertBefore(c, a);
   root.insertBefore(c, c);
   assert.equal(order(), "cab");
-  assert.equal(root.lastChild, b);
+  assert.ok(root.lastChild === b);
   a.remove();
-  assert.equal(c.nextSibling, b);
-  assert.equal(b.previousSibling, c);
+  assert.ok(c.nextSibling === b);
+  assert.ok(b.previousSibling === c);
   root.textContent = "";
-  assert.equal(root.firstChild, null);
-  assert.equal(b.parentNode, null);
+  assert.ok(root.firstChild === null);
+  assert.ok(b.parentNode === null);
 });
 
 test("the names of keys", () => {
@@ -274,20 +270,17 @@ test("keys have the focus themselves when nothing in them can", () => {
   show(d, all);
   const input = new Input(d);
   input.refocus();
-  assert.equal(d.focus, a);
+  assert.ok(d.focus === a);
   assert.deepEqual(layout(d, 9, 9).map((l) => l[0].style.color), ["6", undefined]);
   input.key("down");
-  assert.equal(d.focus, a); // the screen is not known yet
-  input.lines = () => layout(d, 80, 24);
-  input.key("down");
-  assert.equal(d.focus, b);
+  assert.ok(d.focus === b);
   input.click(hit(layout(d, 80, 24), 0, 0));
-  assert.equal(d.focus, a);
+  assert.ok(d.focus === a);
   // What comes into it takes the focus from it.
   const button = h(d, "button", { click() {} }, "c");
   a.insertBefore(button, null);
   input.refocus();
-  assert.equal(d.focus, button);
+  assert.ok(d.focus === button);
 });
 
 test("the arrows go to what is nearest in their direction", () => {
@@ -296,18 +289,215 @@ test("the arrows go to what is nearest in their direction", () => {
   const [a1, a2, b1, c1, c2] = ["a1", "a2", "wide one", "c1", "c2"].map(b);
   show(d, h(d, "div", { class: "row" }, a1, a2), h(d, "div", {}, b1), h(d, "div", { class: "row" }, c1, c2));
   const input = new Input(d);
-  input.lines = () => layout(d, 80, 24);
   const go = (...names) => {
-    names.forEach((n) => input.key(n));
+    names.forEach((n) => (layout(d, 80, 24), input.key(n)));
     return d.focus;
   };
   input.focus(a1);
-  assert.equal(go("right"), a2);
-  assert.equal(go("right"), a2);
-  assert.equal(go("down"), b1);
-  assert.equal(go("left"), b1);
-  assert.equal(go("down"), c1);
-  assert.equal(go("right"), c2);
-  assert.equal(go("up", "up"), a1);
-  assert.equal(go("up"), a1);
+  assert.ok(go("right") === a2);
+  assert.ok(go("right") === a2);
+  assert.ok(go("down") === b1);
+  assert.ok(go("left") === b1);
+  assert.ok(go("down") === c1);
+  assert.ok(go("right") === c2);
+  assert.ok(go("up", "up") === a1);
+  assert.ok(go("up") === a1);
+});
+
+// Widths, heights and lines.
+
+const p = (d, ...children) => h(d, "p", {}, ...children);
+
+test("a long text goes on in the next line", () => {
+  const d = document();
+  show(d, p(d, "one two ", h(d, "strong", {}, "three"), " four"), p(d, "abcdefghij"));
+  assert.deepEqual(lines(d, 8), ["one two", "three", "four", "abcdefgh", "ij"]);
+});
+
+test("Japanese is broken between characters, but not before a full stop", () => {
+  const d = document();
+  show(d, p(d, "今日は晴れ．「明日」も"));
+  assert.deepEqual(lines(d, 10), ["今日は晴", "れ．「明", "日」も"]);
+});
+
+test("a button is not broken", () => {
+  const d = document();
+  const b = (t) => h(d, "button", { click() {} }, t);
+  show(d, h(d, "div", {}, b("one two"), b("three")));
+  assert.deepEqual(lines(d, 14), ["[ one two ]", "[ three ]"]);
+});
+
+test("no line is wider than the screen, whatever is in it", () => {
+  const rules = [["row", { direction: "horizontal", gap: 1 }], ["box", { border: "single", padding: 1 }], ["fill", { width: -1 }]];
+  for (let width = 1; width < 40; width++) {
+    const d = document(rules);
+    const b = () => h(d, "button", { click() {} }, "牛乳 b");
+    show(
+      d,
+      h(d, "div", { class: "row" }, h(d, "div", { class: "box" }, p(d, "a 牛乳 c"), b()), h(d, "div", { class: "box fill" }, b(), "x")),
+      h(d, "div", {}, h(d, "input", { value: "牛乳".repeat(9) }), b(), "text", h(d, "span", { class: "box" }, "y")),
+      h(d, "help", {}),
+      h(d, "pre", {}, "a long line\nb"),
+    );
+    for (const line of layout(d, width, 50)) {
+      assert.ok(line.reduce((n, c) => n + c.columns, 0) <= width, `${width}: ${plain(line)}`);
+    }
+  }
+});
+
+test("a width, a height and where the text is in it", () => {
+  const box = { border: "single", width: 9, height: 5 };
+  const d = document([["a", { ...box, align: "center", alignVertical: "center" }], ["b", { width: 6, align: "end" }]]);
+  show(d, h(d, "div", { class: "a" }, p(d, "abc")), h(d, "p", { class: "b" }, "x"));
+  assert.deepEqual(lines(d), ["┌───────┐", "│       │", "│  abc  │", "│       │", "└───────┘", "     x"]);
+});
+
+test("what fills takes what the others leave", () => {
+  const d = document([
+    ["row", { direction: "horizontal", gap: 1 }], ["side", { width: 4 }], ["fill", { width: -1, border: "single" }],
+    ["tall", { height: -1 }],
+  ]);
+  // The height goes through an element that says nothing of its own.
+  show(
+    d,
+    p(d, "top"),
+    h(d, "div", {}, h(d, "div", { class: "row" }, h(d, "div", { class: "side" }, "a"), h(d, "div", { class: "fill tall" }, "b"), h(d, "div", { class: "fill" }, "c"))),
+    p(d, "end"),
+  );
+  assert.deepEqual(lines(d, 16, 6), ["top", "a    ┌───┐ ┌───┐", "     │b  │ │c  │", "     │   │ └───┘", "     └───┘", "end"]);
+});
+
+test("a field takes the rest of its line, or a border", () => {
+  const d = document([["fill", { width: -1 }], ["box", { border: "single", width: 8 }]]);
+  show(d, h(d, "div", {}, "Name ", h(d, "input", { class: "fill", value: "a" }), h(d, "button", { click() {} }, "x")));
+  show(d, h(d, "input", { class: "box", value: "b" }));
+  assert.deepEqual(lines(d, 20), ["Name a         [ x ]", "┌──────┐", "│b     │", "└──────┘"]);
+});
+
+test("a text is cut off with a sign", () => {
+  const d = document([["cut", { truncate: true }]]);
+  show(d, h(d, "p", { class: "cut" }, "one two"), h(d, "p", { class: "cut" }, "牛乳牛乳"), h(d, "p", { class: "cut" }, "short"));
+  assert.deepEqual(lines(d, 6), ["one t…", "牛乳…", "short"]);
+});
+
+// Scrolling.
+
+const numbered = (d, n, make = (k) => p(d, `line ${k}`)) => Array.from({ length: n }, (_, k) => make(k));
+
+function scrolling(d, height = 5) {
+  const input = new Input(d);
+  input.refocus();
+  const see = () => lines(d, 12, height);
+  see();
+  return { input, see, go: (...names) => (names.forEach((n) => (input.key(n), see())), see()) };
+}
+
+test("a page that is longer than the screen scrolls", () => {
+  const d = document();
+  show(d, ...numbered(d, 9), h(d, "button", { click() {} }, "end"));
+  const { go, see } = scrolling(d);
+  assert.deepEqual(see(), ["line 0     ┃", "line 1     ┃", "line 2     ┃", "line 3     │", "line 4     │"]);
+  assert.equal(go("pagedown")[0], "line 4     │");
+  assert.equal(go("end").at(-1), "[ end ]    ┃");
+  assert.equal(go("home")[0], "line 0     ┃");
+  // The only thing to use has the focus, and Tab shows it.
+  assert.equal(go("tab").at(-1), "[ end ]    ┃");
+});
+
+test("a viewport scrolls in what the others leave", () => {
+  const d = document();
+  const view = h(d, "viewport", {}, ...numbered(d, 6));
+  show(d, p(d, "top"), view, h(d, "button", { click() {} }, "x"));
+  const { input, go, see } = scrolling(d);
+  assert.ok(d.focus === view);
+  assert.deepEqual(see(), ["top", "line 0     ┃", "line 1     ┃", "line 2     │", "[ x ]"]);
+  assert.deepEqual(go("down").slice(1, 3), ["line 1     ┃", "line 2     ┃"]);
+  assert.deepEqual(go("down", "down").slice(1, 4), ["line 3     │", "line 4     ┃", "line 5     ┃"]);
+  // At its end, the next one leaves it.
+  go("down");
+  assert.equal(d.focus.tag, "button");
+  go("up");
+  assert.ok(d.focus === view);
+  input.wheel(view, -1);
+  assert.equal(see()[1], "line 0     ┃");
+});
+
+test("Down goes to what is on the screen, and scrolls to what is not", () => {
+  const d = document();
+  const button = (t) => h(d, "button", { click() {} }, t);
+  const line = (node) => h(d, "div", {}, node);
+  const [a, b, c] = ["a", "b", "c"].map(button);
+  show(d, line(a), line(b), ...numbered(d, 6), line(c));
+  const { go } = scrolling(d);
+  go("down");
+  assert.ok(d.focus === b);
+  assert.equal(go("down")[0], "[ b ]      │");
+  assert.ok(d.focus === b);
+  go("down", "down");
+  assert.ok(d.focus === b);
+  assert.equal(go("down").at(-1), "[ c ]      ┃");
+  assert.ok(d.focus === c);
+});
+
+test("a viewport follows its end until it is scrolled up", () => {
+  const d = document();
+  const view = h(d, "viewport", { follow: "" }, ...numbered(d, 6));
+  show(d, view);
+  const { go, see } = scrolling(d);
+  const more = (k) => view.insertBefore(p(d, `line ${k}`), null);
+  assert.equal(see().at(-1), "line 5     ┃");
+  more(6);
+  assert.equal(see().at(-1), "line 6     ┃");
+  go("up");
+  more(7);
+  assert.equal(see().at(-1), "line 5     │");
+  go("end");
+  more(8);
+  assert.equal(see().at(-1), "line 8     ┃");
+});
+
+test("the keys that scroll do not go to what is around the viewport", () => {
+  const d = document();
+  const [inner, outer] = [[], []];
+  const pane = bound(d, inner, "up\tprevious", "a");
+  show(d, bound(d, outer, "up down x\tall", h(d, "viewport", {}, pane)), h(d, "help", {}));
+  const input = new Input(d);
+  input.refocus();
+  assert.equal(helpOf(d).trimEnd(), "↑ previous • x all");
+  for (const name of ["up", "down", "x"]) input.key(name);
+  assert.deepEqual([inner, outer], [["up"], ["x"]]);
+});
+
+test("what was laid out before is what is laid out anew", () => {
+  // Changes at random, each against the same nodes with nothing kept.
+  const rules = [
+    ["a", { border: "rounded", width: -1 }], ["b", { direction: "horizontal", gap: 1 }], ["c", { height: 3, align: "center" }],
+    ["d", { color: "1" }], ["d:focus", { padding: 2, color: "2" }],
+  ];
+  let seed = 7;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const d = document(rules);
+  const forget = (node) => {
+    node.laid = node.fills = node.look = null;
+    for (const child of node.children()) forget(child);
+  };
+  const elements = [d.root];
+  for (let k = 0; k < 600; k++) {
+    const node = elements[random(elements.length)];
+    const what = random(8);
+    if (what < 3) {
+      const tag = ["div", "p", "span", "button", "keys", "viewport", "help"][random(7)];
+      const made = h(d, tag, tag === "keys" ? { bind: `${"xyz"[random(3)]}\tdo` } : tag === "button" ? { click() {} } : {}, `t${k} 牛乳`);
+      node.insertBefore(made, node.firstChild);
+      if (tag !== "button" && tag !== "help") elements.push(made);
+    } else if (what === 3) node.setAttribute("class", "abcd"[random(4)]);
+    else if (what === 4 && node !== d.root && random(3) === 0) node.remove();
+    else if (what === 5 && node.firstChild?.tag === null) node.firstChild.data = `u${k}`;
+    else new Input(d).focus(elements[random(elements.length)]);
+    if (![...function* () { for (let n = d.focus; n; n = n.parentNode) yield n; }()].includes(d.root)) d.focus = null;
+    const look = () => layout(d, 30, 12).map((l) => encode(l));
+    const kept = look();
+    forget(d.root);
+    assert.deepEqual(kept, look(), `after ${k} changes`);
+  }
 });

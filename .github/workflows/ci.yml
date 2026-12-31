@@ -37,7 +37,7 @@ jobs:
       - run: node --test test/screen.test.mjs
       - name: Build the examples
         run: |
-          for app in examples/todo examples/keys; do
+          for app in examples/todo examples/keys examples/pager; do
             (cd "$app" && emela pome install && emela fmt --check && emela build)
           done
       - run: emela test

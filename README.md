@@ -51,7 +51,7 @@ until one has it in `bind`. So a `q` in a text field is typed, and does not quit
 | Key | When nothing has bound it |
 |---|---|
 | Tab, Shift-Tab | The next or the previous element |
-| Up, Down, Left, Right | The nearest element in that direction |
+| Up, Down, Left, Right | The nearest element in that direction. Up and Down scroll too |
 | Enter, Space | Presses a button or a checkbox |
 | Enter in a field | Submits its form |
 | Ctrl-C | Leaves. It cannot be bound |
@@ -60,11 +60,43 @@ until one has it in `bind`. So a `q` in a text field is typed, and does not quit
 The names of the keys are at `key` in `src/lib.emel`. A `keys` with nothing in it to use has the
 focus itself, so a pane can be chosen.
 
+## Sizes
+
+- An element is as large as what is in it. With `width` or `height`, `style` gives it a number of
+  `Cells`, or `Fill`: what the others leave of the element around.
+- `align` and `align_vertical` place what is in it, and `direction: Horizontal` puts its children
+  beside one another.
+- A long text goes on in the next line, also between Japanese characters. With `truncate: True` it
+  is cut off with `…`.
+
+```emela
+sheet: [
+  ("page", style(direction: Horizontal, gap: 1)),
+  ("side", style(width: Cells(20), height: Fill, border: Rounded)),
+  ("body", style(width: Fill, height: Fill, border: Rounded)),
+]
+```
+
+## Scrolling
+
+`<viewport>` takes what the others leave, and scrolls what is longer. A page that is longer than the
+screen scrolls without one.
+
+| Key | |
+|---|---|
+| Up, Down | The nearest element if it is on the screen, and otherwise one line |
+| PageUp, PageDown, Home, End | A page, or all the way |
+| The wheel | Three lines of the viewport under it |
+
+Tab scrolls to the element that it goes to. With `follow={True}`, a viewport stays at its end while
+more comes. A `keys` in a viewport can bind these keys, and one around it does not get them.
+`examples/pager` shows a file.
+
 ## Not there yet
 
-- What does not fit on the screen is cut off: no scrolling, no wrapping, no width and height.
 - Lists, tables, text areas and selects, spinners and progress bars. The columns of a `<table>` are
   not aligned.
+- Scrolling to the left and to the right.
 
 ## Tests
 
@@ -75,5 +107,6 @@ emela check
 node --test test/screen.test.mjs
 (cd examples/todo && emela pome install && emela test && emela build)
 (cd examples/keys && emela pome install && emela build)
+(cd examples/pager && emela pome install && emela build)
 python test/terminal.py # needs pyte
 ```

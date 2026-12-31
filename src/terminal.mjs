@@ -1,10 +1,14 @@
 // A page in a terminal: what is typed and clicked goes to the elements, and what changed is painted.
 
 import { Keys } from "./keys.mjs";
+import { caretOf, encode, hit, layout, nearest, viewAt } from "./layout.mjs";
 import {
-  ScreenDocument, all, around, caretOf, encode, graphemes, hit, isCheckbox, isDisabled, isField, isUsable, layout, nearest,
-  stopsOf, takes,
+  SCROLLING, ScreenDocument, all, around, isCheckbox, isDisabled, isField, isPane, isUsable, isViewport, scroll, stopsOf,
+  takes,
 } from "./screen.mjs";
+import { graphemes } from "./text.mjs";
+
+const WHEEL = 3; // lines
 
 // The alternate screen, clicks with their place, and pasted text marked as such.
 const ENTER = "\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?25l";
@@ -15,15 +19,14 @@ export class Input {
   constructor(document) {
     this.document = document;
     this.at = 0; // where the focus was among what can have it
-    this.lines = () => []; // the screen as it is now
   }
   // An element that was disabled keeps the focus. When it is gone, what is in its place gets it.
   refocus() {
     const { document } = this;
     let stops = stopsOf(document);
-    // `keys` gives the focus to what came into it.
+    // A pane gives the focus to what came into it.
     const { focus } = document;
-    if (focus?.tag === "keys") {
+    if (focus !== null && isPane(focus)) {
       document.focus = null;
       stops = stopsOf(document);
       document.focus = stops.includes(focus) ? focus : (stops.find((n) => [...around(n)].includes(focus)) ?? null);
@@ -35,6 +38,12 @@ export class Input {
   focus(node) {
     this.document.focus = node;
     this.refocus();
+    this.reveal();
+  }
+  // Scrolls to the focus, when the page is laid out next.
+  reveal() {
+    this.document.reveal = true;
+    this.document.focus?.touch();
     this.document.changed();
   }
   // Takes a key, { name }, or a text that was typed or pasted, { text, pasted }. Gives what is left
@@ -43,7 +52,10 @@ export class Input {
     this.refocus();
     if (text === undefined) return void this.key(name);
     const { focus } = this.document;
-    if (focus !== null && isField(focus) && !isDisabled(focus)) return void this.#edit(focus, "", text);
+    if (focus !== null && isField(focus) && !isDisabled(focus)) {
+      this.reveal();
+      return void this.#edit(focus, "", text);
+    }
     if (pasted) return;
     const [first, ...rest] = graphemes(text);
     this.key(first === " " ? "space" : first);
@@ -54,6 +66,7 @@ export class Input {
     const { focus } = this.document;
     if (focus === null) return;
     if (takes(focus, name)) {
+      this.reveal();
       if (isField(focus)) this.#edit(focus, name);
       else this.activate(focus);
       return;
@@ -61,14 +74,40 @@ export class Input {
     for (const node of around(focus)) {
       if (node.bindings.some(({ keys }) => keys.includes(name))) return fire(node, "keydown", name);
       if (name === "enter" && node.listeners.has("submit")) return submit(node);
+      if (isViewport(node) && SCROLLING.has(name)) return this.#scroll(node, name);
     }
     if (name === "tab" || name === "shift+tab") {
       const step = name === "tab" ? 1 : stops.length - 1;
       this.focus(stops[(this.at + step) % stops.length]);
-    } else if (["up", "down", "left", "right"].includes(name)) {
-      const next = nearest(this.lines(), focus, stops, name);
-      if (next !== null) this.focus(next);
+    } else if (name === "left" || name === "right") this.#move(focus, name);
+  }
+  #scroll(from, name) {
+    if (name === "up" || name === "down") return this.#move(from, name);
+    const by = { pageup: -1, pagedown: 1, home: -Infinity, end: Infinity }[name];
+    for (const view of around(from)) {
+      // A page keeps one line of the one before it.
+      if (isViewport(view) && scroll(view, by * Math.max(1, view.height - 1))) return;
     }
+  }
+  // Moves the focus to what is nearest in a direction, first in the viewport around `from` and then
+  // in those around it. One that has more to show scrolls by a line, until what is next is on the
+  // screen.
+  #move(from, name) {
+    const step = { up: -1, down: 1, left: 0, right: 0 }[name];
+    let inner = null;
+    for (const view of around(from)) {
+      if (!isViewport(view)) continue;
+      const next = nearest(view.content, [this.document.focus, inner], stopsOf(this.document), name);
+      if (next !== null) {
+        const near = step === 0 || (next.top <= view.top + view.height && next.bottom >= view.top - 1);
+        if (near) return this.focus(next.node);
+      }
+      if (step !== 0 && scroll(view, step)) return;
+      inner = view;
+    }
+  }
+  wheel(view, step) {
+    for (const node of around(view)) if (isViewport(node) && scroll(node, step * WHEEL)) return;
   }
   click(node) {
     if (!this.refocus().includes(node) || isDisabled(node)) return;
@@ -135,7 +174,6 @@ class Session {
   constructor(document) {
     this.document = document;
     this.input = new Input(document);
-    this.input.lines = () => this.lines;
     this.keys = new Keys((key) => this.take(key));
     this.waiting = []; // keys, for `press`
     this.wake = null;
@@ -211,6 +249,7 @@ class Session {
     if (key === undefined) return;
     if (this.painting !== null) this.paint(); // the places of the elements are looked at
     if (key.click !== undefined) return this.input.click(hit(this.lines, key.click.x, key.click.y));
+    if (key.wheel !== undefined) return this.input.wheel(viewAt(this.lines, key.wheel.x, key.wheel.y, this.document.root), key.wheel.step);
     const rest = this.input.take(key);
     if (rest !== undefined) this.waiting.unshift(rest);
   }
@@ -221,6 +260,9 @@ class Session {
     const { stdout } = process;
     this.input.refocus();
     this.lines = layout(this.document, stdout.columns || 80, stdout.rows || 24);
+    // That laid out what was changed until now.
+    clearTimeout(this.painting);
+    this.painting = null;
     const now = this.lines.map((line) => encode(line, this.colors));
     let out = "";
     if (this.shown === null) out += "\x1b[0m\x1b[2J";
@@ -239,9 +281,13 @@ class Session {
 export const sheet = () => new ScreenDocument();
 
 export function rule(
-  document, name, direction, gap, padding, border, color, background, bold, dim, italic, underline, inverse, strike,
+  document, name, direction, width, height, align, alignVertical, truncate, gap, padding, border, color, background, bold, dim,
+  italic, underline, inverse, strike,
 ) {
-  const all = { direction, gap, padding, border, color, background, bold, dim, italic, underline, inverse, strike };
+  const all = {
+    direction, width, height, align, alignVertical, truncate, gap, padding, border, color, background, bold, dim, italic, underline,
+    inverse, strike,
+  };
   // What was left out does not change what another class says.
   document.rules.push([name, Object.fromEntries(Object.entries(all).filter(([, v]) => v))]);
 }

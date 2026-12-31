@@ -1,0 +1,52 @@
+# Shows a file: `emela run -- README.md`.
+
+import Calyx
+import Calyx.Html.{header, p}
+import Calyx.{Node, part, show, text}
+import Std.Console.{Console}
+import Std.FileSystem.{FileSystem}
+import Std.Process.{Args, Process}
+import Trellis
+import Trellis.{Center, Cyan, Fill, Rounded, Terminal, help, key, keys, style, viewport}
+
+fn pager[V: Immediate, H](name: String, lines: List[String]) -> Node[V, { Terminal, H }] {
+  part(|| {
+    terminal <- Terminal
+    show(
+      <keys bind={[key("q esc", "quit", || terminal.exit())]}>
+        <header class="name">#{name}</header>
+        <viewport class="file">{Calyx.Fragment(
+          List.map(lines, |line| || paragraph(line)),
+        )}</viewport>
+        <help />
+      </keys>,
+    )
+  })
+}
+
+## An empty line is a line too.
+fn paragraph[V: Immediate, H](line: String) -> Node[V, H] {
+  <p>#{if line == "" { " " } else { line }}</p>
+}
+
+fn main() {
+  with Process() {
+    args <- Args
+    console <- Console
+    files <- FileSystem
+    args.get(0) match {
+      None -> console.print_error_line("the name of a file is missing")
+      Some(name) -> {
+        read = files.read_text(name) escape { _ -> "" }
+        Trellis.mount(
+          || pager(name, String.split(read, "\n")),
+          sheet: [
+            ("name", style(width: Fill, align: Center, truncate: True, bold: True)),
+            ("file", style(border: Rounded, padding: 1)),
+            ("file:focus", style(color: Cyan)),
+          ],
+        )
+      }
+    }
+  }
+}

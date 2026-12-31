@@ -5,7 +5,7 @@
 # `keys`, uses the effect `Terminal`, so that it cannot be shown on a page by mistake.
 
 import Calyx
-import Calyx.{Attribute, Element, Named, Node, On, Root}
+import Calyx.{Attribute, Element, Flag, Named, Node, On, Root}
 import Std.Task.{Tasks}
 
 @external
@@ -19,6 +19,11 @@ fn js_rule(
   screen: Screen,
   class: String,
   direction: String,
+  width: Int,
+  height: Int,
+  align: String,
+  align_vertical: String,
+  truncate: Bool,
   gap: Int,
   padding: Int,
   border: String,
@@ -66,6 +71,21 @@ pub enum Direction {
   Vertical
 }
 
+## The columns or the lines that an element takes, with its border.
+pub enum Size {
+  ## Those of what is in it.
+  Fit
+  Cells(Int)
+  ## What the others leave of the element around. Several share it.
+  Fill
+}
+
+pub enum Align {
+  Start
+  Center
+  End
+}
+
 pub enum Border {
   NoBorder
   Single
@@ -93,6 +113,11 @@ pub enum Color {
 ## The look of a class. `style` makes one.
 pub type Style(
   direction: Direction,
+  width: Size,
+  height: Size,
+  align: Align,
+  align_vertical: Align,
+  truncate: Bool,
   gap: Int,
   padding: Int,
   border: Border,
@@ -107,10 +132,16 @@ pub type Style(
 )
 
 ## `gap` is the lines, or the columns when it is `Horizontal`, between the children. `padding` is the
-## columns at both sides. What is left out stays as the tag, the element around or another class of
+## columns at both sides. A text that is too long goes on in the next line, or is cut off with `…` when
+## `truncate` is True. What is left out stays as the tag, the element around or another class of
 ## the element has it.
 pub fn style(
   direction: Direction = Flow,
+  width: Size = Fit,
+  height: Size = Fit,
+  align: Align = Start,
+  align_vertical: Align = Start,
+  truncate: Bool = False,
   gap: Int = 0,
   padding: Int = 0,
   border: Border = NoBorder,
@@ -125,6 +156,11 @@ pub fn style(
 ) -> Style {
   Style(
     direction:,
+    width:,
+    height:,
+    align:,
+    align_vertical:,
+    truncate:,
     gap:,
     padding:,
     border:,
@@ -169,6 +205,11 @@ fn add(screen: Screen, class: String, s: Style) {
       Horizontal -> "horizontal"
       Vertical   -> "vertical"
     },
+    size(s.width),
+    size(s.height),
+    align(s.align),
+    align(s.align_vertical),
+    s.truncate,
     s.gap,
     s.padding,
     s.border match {
@@ -186,6 +227,22 @@ fn add(screen: Screen, class: String, s: Style) {
     s.inverse,
     s.strike,
   )
+}
+
+fn size(size: Size) -> Int {
+  size match {
+    Fit      -> 0
+    Cells(n) -> Int.max(1, n)
+    Fill     -> -1
+  }
+}
+
+fn align(align: Align) -> String {
+  align match {
+    Start  -> ""
+    Center -> "center"
+    End    -> "end"
+  }
 }
 
 ## What follows the 3 of a color, or the 4 of a background, in SGR.
@@ -283,4 +340,21 @@ pub fn help[V: Immediate, H](
   class: fn() -> String fails {} uses { V } = || "",
 ) -> Node[V, { Terminal, H }] {
   Element(tag: "help", attributes: [Named("class", class)], children: [])
+}
+
+# Scrolling.
+
+## Its children, in what the others leave of the element around, and scrolled when they take more
+## lines. A sheet can give it another size. Up, Down, PageUp, PageDown, Home, End and the wheel scroll
+## it while the focus is in it, and when nothing in it can have the focus, it can have it itself. When
+## it cannot go on, Up and Down leave it. A `keys` in it can bind these keys, and one around it does
+## not get them. With `follow`, it stays at the end while more comes, unless it was scrolled up.
+##
+## A page that is longer than the screen scrolls in the same way, without a `viewport`.
+pub fn viewport[V: Immediate, H](
+  class: fn() -> String fails {} uses { V } = || "",
+  follow: fn() -> Bool fails {} uses { V } = || False,
+  children: List[fn() -> Node[V, { Terminal, H }] fails {} uses { V }],
+) -> Node[V, { Terminal, H }] {
+  Element(tag: "viewport", attributes: [Named("class", class), Flag("follow", follow)], children:)
 }

@@ -10,6 +10,7 @@ import select
 import signal
 import struct
 import subprocess
+import tempfile
 import termios
 import time
 from pathlib import Path
@@ -19,11 +20,12 @@ import pyte
 ROOT = Path(__file__).resolve().parents[1]
 TODO = ROOT / "examples/todo/target/emela/js/main.mjs"
 APP = ROOT / "examples/keys/target/emela/js/main.mjs"
+PAGER = ROOT / "examples/pager/target/emela/js/main.mjs"
 LEAVE = b"\x1b[?1049l"
 
 
 class Terminal:
-    def __init__(self, program, lines=24, columns=70):
+    def __init__(self, program, *args, lines=24, columns=70, cwd=None):
         self.main, side = pty.openpty()
         self.side = side  # kept open, so that its modes can be looked at after the program
         self.resize(lines, columns)
@@ -31,7 +33,7 @@ class Terminal:
         self.screen = pyte.Screen(columns, lines)
         self.stream = pyte.ByteStream(self.screen)
         self.raw = b""
-        self.process = subprocess.Popen(["node", program], stdin=side, stdout=side, stderr=side)
+        self.process = subprocess.Popen(["node", program, *args], stdin=side, stdout=side, stderr=side, cwd=cwd)
 
     def resize(self, lines, columns):
         fcntl.ioctl(self.main, termios.TIOCSWINSZ, struct.pack("HHHH", lines, columns, 0, 0))
@@ -133,6 +135,28 @@ def keys():
     assert t.ends(0) == "bye\r\n"
 
 
+def pager():
+    with tempfile.TemporaryDirectory() as directory:
+        (Path(directory) / "file.txt").write_text("".join(f"line {k}.\n" for k in range(100)) + "今日は晴れ．" * 9)
+        t = Terminal(PAGER, "file.txt", lines=10, columns=40, cwd=directory)
+        t.shows("file.txt", "line 0.", "line 5.", "q/esc quit", without=("line 6.",))
+        t.send("\x1b[B")
+        t.shows("line 1.", "line 6.", without=("line 0.",))
+        t.send("\x1b[6~")
+        t.shows("line 6.", "line 11.", without=("line 5.",))
+        t.send("\x1b[<64;5;5M")
+        t.shows("line 3.", "line 8.", without=("line 9.",))
+        # The last line is longer than the screen is wide.
+        t.send("\x1b[F")
+        t.shows("line 99.", "今日は晴れ．今日は晴れ．", without=("line 90.",))
+        t.resize(20, 40)
+        t.screen.resize(20, 40)
+        t.process.send_signal(signal.SIGWINCH)
+        t.shows("line 90.", "今日は晴れ．", "q/esc quit")
+        t.send("\x1b")
+        assert t.ends(0) == ""
+
+
 def defect():
     t = Terminal(APP)
     t.shows("[ Break ]")
@@ -152,6 +176,6 @@ def no_terminal():
     assert done.returncode == 101 and "not a terminal" in done.stderr and "\x1b" not in done.stdout, done
 
 
-for test in (todo, keys, defect, terminated, no_terminal):
+for test in (todo, keys, pager, defect, terminated, no_terminal):
     test()
     print(f"ok {test.__name__}")
