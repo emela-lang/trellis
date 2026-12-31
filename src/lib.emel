@@ -265,7 +265,8 @@ fn code(color: Color) -> String {
 
 ## Shows `node` in the terminal until Ctrl-C or `exit`. Then its components are taken off, and the
 ## terminal is as it was. `sheet` has the look of each class. A name that ends with `:focus`, such as
-## `pane:focus`, is for an element of the class while the focus is on it or in it. When two that
+## `pane:focus`, is for an element of the class while the focus is on it or in it, and one that ends
+## with `:selected` for an `item` while it is the chosen one of its list. When two that
 ## apply differ, the one that is later in `sheet` wins. It is a defect when the standard input or
 ## output is not a terminal.
 pub fn mount[V: Immediate, H](
@@ -357,4 +358,57 @@ pub fn viewport[V: Immediate, H](
   children: List[fn() -> Node[V, { Terminal, H }] fails {} uses { V }],
 ) -> Node[V, { Terminal, H }] {
   Element(tag: "viewport", attributes: [Named("class", class), Flag("follow", follow)], children:)
+}
+
+# Lists.
+
+## A list of `item`, of which one is chosen. The list has the focus, and what is in its items cannot.
+## Up, Down, `k`, `j`, PageUp, PageDown, Home, End and a click choose. Up at the first item and Down
+## at the last one leave the list. It scrolls when there is no room for all of it.
+##
+##   <list filter="search">
+##     <each
+##       items={todos.get()}
+##       key={|t| t.id}
+##       render={|t| row(<item on_choose={|| open(t.get().id)}>#{t.get().title}</item>)}
+##     />
+##   </list>
+##
+## When `filter` is not empty, `/` begins to filter the items by their text, and `filter` is what
+## `help` says of it. An item is left when each of the words is somewhere in it, whether in upper or
+## in lower case. Enter ends the typing, and Esc the filter.
+pub fn list[V: Immediate, H](
+  class: fn() -> String fails {} uses { V } = || "",
+  filter: fn() -> String fails {} uses { V } = || "",
+  children: List[fn() -> Node[V, { Terminal, H }] fails {} uses { V }],
+) -> Node[V, { Terminal, H }] {
+  Element(tag: "list", attributes: [Named("class", class), Named("filter", filter)], children:)
+}
+
+## An item of a `list`. Enter on it, or a click when it is the chosen one, calls `on_choose`.
+## `on_select` is called each time that it becomes the chosen one, also when that is because another
+## one is gone, or because it is the first. It is chosen when `selected` becomes True.
+pub fn item[V: Immediate, H](
+  class: fn() -> String fails {} uses { V } = || "",
+  selected: fn() -> Bool fails {} uses { V } = || False,
+  on_choose: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V } = || || (),
+  on_select: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V } = || || (),
+  children: List[fn() -> Node[V, { Terminal, H }] fails {} uses { V }],
+) -> Node[V, { Terminal, H }] {
+  Element(
+    tag: "item",
+    attributes: [
+      Named("class", class),
+      Flag("selected", selected),
+      On("click", || unsaid(on_choose())),
+      On("select", || unsaid(on_select())),
+    ],
+    children:,
+  )
+}
+
+fn unsaid[H](
+  f: fn() -> () fails {} uses { H },
+) -> (fn(String) -> () fails {} uses { Terminal, H }) {
+  |_| f()
 }

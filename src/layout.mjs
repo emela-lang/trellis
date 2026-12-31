@@ -4,7 +4,7 @@
 // are for it, and takes no more columns than that. What it gave is kept in `laid` until something
 // in it changes, so that one line that changes in a long list does not lay out the list.
 
-import { active, around, isCheckbox, isControl, isDisabled, isField, isPane } from "./screen.mjs";
+import { active, around, isCheckbox, isControl, isDisabled, isField, isPane, listOf } from "./screen.mjs";
 import { shownName } from "./keys.mjs";
 import { blank, cells, clip, lengthOf, truncate, widthOf, wrap } from "./text.mjs";
 
@@ -14,7 +14,7 @@ const INLINE = new Set(["span", "strong", "em", "code", "a", "button", "input", 
 const isInline = (node) => node.tag === null || INLINE.has(node.tag);
 
 const NONE = {
-  direction: "", width: 0, height: 0, align: "", alignVertical: "", truncate: false, gap: 0, padding: 0, border: "",
+  fit: false, direction: "", width: 0, height: 0, align: "", alignVertical: "", truncate: false, gap: 0, padding: 0, border: "",
 };
 const OF_TAG = {
   h1: { bold: true },
@@ -26,17 +26,24 @@ const OF_TAG = {
   a: { underline: true },
   tr: { direction: "horizontal", gap: 2 },
   viewport: { width: FILL, height: FILL },
+  // As many lines as it needs, of those that a viewport would take.
+  list: { width: FILL, height: FILL, fit: true },
+  item: { width: FILL },
 };
 
 let focused = new Set(); // what the focus is on or in, while a screen is laid out
+
+const isSelected = (node) => node.tag === "item" && listOf(node)?.cursor === node;
 
 // What the sheet says of an element: how it is laid out, and its looks.
 function styleOf(node) {
   const style = { ...NONE, ...OF_TAG[node.tag] };
   const classes = (node.attributes.get("class") ?? "").split(/\s+/);
   for (const [name, rule] of node.ownerDocument.rules) {
-    const [of, focus] = name.split(":");
-    if (classes.includes(of) && (focus === undefined || focused.has(node))) Object.assign(style, rule);
+    const [of, when] = name.split(":");
+    if (!classes.includes(of) || (when === "focus" && !focused.has(node)) || (when === "selected" && !isSelected(node))) continue;
+    Object.assign(style, rule);
+    if (rule.height !== undefined) style.fit = false;
   }
   return style;
 }
@@ -53,6 +60,8 @@ function looksOf(node, own, outside) {
   for (const name of Object.keys(own)) if (!(name in NONE)) looks[name] = own[name];
   if (isDisabled(node)) looks.dim = true;
   else if (node.ownerDocument.focus === node && !isPane(node) && !isField(node)) looks.inverse = true;
+  // The chosen item can be told from the others when the focus is elsewhere too.
+  if (isSelected(node)) looks[focused.has(node) ? "inverse" : "bold"] = true;
   if (node.look !== null && same(node.look, looks)) return node.look;
   return (node.look = looks);
 }
@@ -77,6 +86,7 @@ const shares = (total, n) =>
 // Boxes.
 
 function boxOf(node, outside, pre, width, height) {
+  if (node.hidden) return [];
   const { laid } = node;
   if (laid !== null && laid.outside === outside && laid.pre === pre && laid.width === width && laid.height === height) {
     return laid.box;
@@ -98,6 +108,7 @@ function lay(node, outside, pre, width, height) {
   let box =
     node.tag === "help" ? helpBox(node, looks, innerWidth)
     : node.tag === "viewport" ? viewportBox(node, own, looks, pre, innerWidth, innerHeight)
+    : node.tag === "list" ? listBox(node, own, looks, pre, innerWidth, innerHeight)
     : isInline(node) ? runBox([node], own, outside, pre, innerWidth, innerHeight, true)
     : insideBox(node, own, looks, pre || node.tag === "pre", innerWidth, innerHeight);
 
@@ -105,7 +116,7 @@ function lay(node, outside, pre, width, height) {
   if (own.width !== 0 || own.align !== "" || own.padding > 0 || edge > 0 || looks.background) {
     box = box.map((line) => aligned(line, wanted, own.align, looks));
   }
-  if (own.height !== 0) box = inHeight(box, innerHeight, own.alignVertical, wanted, looks);
+  if (own.height !== 0 && !own.fit) box = inHeight(box, innerHeight, own.alignVertical, wanted, looks);
   if (own.padding > 0 || edge > 0) box = framed(box, wanted, own.padding, own.border, looks);
   if (node.tag === "keys" || (node.listeners.has("click") && !isInline(node))) box = box.map((line) => owned(line, node));
   return box;
@@ -276,8 +287,9 @@ function itemsOf(node, outside, pre, width, height, alone) {
   }
   const looks = looksOf(node, own, outside);
   if (isField(node)) {
+    const placeholder = node.attributes.get("placeholder") ?? "";
     const columns = own.width === FILL || (alone && own.width > 0) ? width : Math.min(width, own.width || FIELD);
-    return [{ line: asUnit(fieldLine(node, looks, columns)), control }];
+    return [{ line: asUnit(fieldLine(node, placeholder, node.ownerDocument.focus === node, looks, columns)), control }];
   }
   if (isCheckbox(node)) return [{ line: asUnit(cells(node.checked ? "[x]" : "[ ]", looks, node)), control }];
   if (node.tag === "img") return [{ line: cells(node.attributes.get("alt") ?? "", looks) }];
@@ -299,15 +311,15 @@ function asUnit(line) {
   return line.map((cell) => ({ ...cell, unit }));
 }
 
-function fieldLine(node, looks, width) {
+function fieldLine(node, placeholder, hasCaret, looks, width) {
   const value = node.value ?? "";
   const style = { ...looks, underline: true };
   const shown =
-    value === "" ? cells(node.attributes.get("placeholder") ?? "", { ...style, dim: true }, node) : cells(value, style, node);
+    value === "" ? cells(placeholder, { ...style, dim: true }, node) : cells(value, style, node);
   // The caret can be after the last one.
   const line = [...shown, ...cells(" ", style, node)];
   let from = 0;
-  if (node.ownerDocument.focus === node) {
+  if (hasCaret) {
     const caret = value === "" ? 0 : Math.min(node.caret, line.length - 1);
     line[caret].caret = true;
     // The part of it that has the caret.
@@ -329,6 +341,17 @@ function helpBox(node, looks, width) {
 
 // Viewports.
 
+// A list, with what it is filtered by above it.
+function listBox(node, own, looks, pre, width, height) {
+  const { list } = node;
+  const filtered = list.typing || (node.value ?? "") !== "";
+  const box = viewportBox(node, own, looks, pre, width, Math.max(1, height - (filtered ? 1 : 0)));
+  if (!filtered) return box;
+  const hasCaret = list.typing && node.ownerDocument.focus === node;
+  const line = [...cells("/", looks), ...fieldLine(node, "", hasCaret, looks, Math.max(1, width - 1))];
+  return [clip(line, width).map((cell) => ({ ...cell, view: node })), ...box];
+}
+
 // The lines of a viewport that are shown, with a bar at the right when there are more.
 function viewportBox(node, own, looks, pre, width, height) {
   const atEnd = node.top + node.height >= node.content.length;
@@ -343,8 +366,10 @@ function viewportBox(node, own, looks, pre, width, height) {
   node.content = content;
   node.height = height;
   if (node.attributes.has("follow") && atEnd) node.top = Infinity;
-  if (node.ownerDocument.reveal && focused.has(node)) {
-    const area = areasOf(content).get(node.ownerDocument.focus);
+  const target = node.list?.moved ? node.list.cursor : node.ownerDocument.reveal && focused.has(node) ? node.ownerDocument.focus : null;
+  if (node.list !== null) node.list.moved = false;
+  if (target !== null) {
+    const area = areasOf(content).get(target);
     if (area !== undefined) node.top = Math.min(area.top, Math.max(node.top, area.bottom - height + 1));
   }
   node.top = Math.max(0, Math.min(node.top, content.length - height));
@@ -352,8 +377,8 @@ function viewportBox(node, own, looks, pre, width, height) {
   const inner = Math.max(1, width - (node.bar ? 1 : 0));
   const size = Math.max(1, Math.round((height * height) / content.length));
   const at = Math.round((node.top / Math.max(1, content.length - height)) * (height - size));
-  const isRoot = node.tag !== "viewport";
-  return Array.from({ length: isRoot && !node.bar ? content.length : height }, (_, y) => {
+  const isRoot = node === node.ownerDocument.root;
+  return Array.from({ length: (isRoot || own.fit) && !node.bar ? content.length : height }, (_, y) => {
     let line = clip(content[node.top + y] ?? [], inner);
     if (isRoot && !node.bar) return line;
     line = [...line, ...blank(inner - lengthOf(line), looks)];
@@ -373,6 +398,8 @@ const LOOKS = {}; // around everything
 export function layout(document, width, height) {
   const { root } = document;
   focused = new Set(around(document.focus));
+  const cursor = document.focus?.list?.cursor;
+  if (cursor) focused.add(cursor);
   for (const ref of document.helps) {
     const help = ref.deref();
     if (help === undefined) document.helps.delete(ref);

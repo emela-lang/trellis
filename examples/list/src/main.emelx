@@ -1,0 +1,100 @@
+# A list with a filter, and a pane that shows the chosen item.
+
+import Calyx.Html.{div, h1, p}
+import Calyx.{Node, ReactiveState, each, part, row, show, text, when}
+import Std.State.{State}
+import Trellis
+import Trellis.{
+  Cells,
+  Cyan,
+  Fill,
+  Gray,
+  Horizontal,
+  Rounded,
+  Terminal,
+  help,
+  item,
+  key,
+  keys,
+  list,
+  style,
+}
+
+type Fruit(id: Int, name: String, about: String) derive Eq
+
+const FRUITS: List[Fruit] = [
+  Fruit(1, "りんご apple", "The core of it is what is left of the flower."),
+  Fruit(2, "かりん quince", "Hard and sour, and good when it is cooked."),
+  Fruit(3, "なし pear", "Best when it is picked before it is ripe."),
+  Fruit(4, "びわ loquat", "It blooms in autumn."),
+  Fruit(5, "いちご strawberry", "What is eaten is not the fruit."),
+]
+
+pub fn remove(fruits: use State[List[Fruit]], id: Int) {
+  fruits.update(|all| List.filter(all, |f| f.id != id))
+}
+
+fn app[V: Immediate, H]() -> Node[V, { Terminal, V, H }] {
+  part(|| {
+    terminal <- Terminal
+    scoped with (
+      fruits = ReactiveState(FRUITS),
+      at = ReactiveState(0),
+      eaten = ReactiveState("nothing"),
+    )
+    about = || List.find(fruits.get(), |f| f.id == at.get()) match {
+      Some(f) -> f.about
+      None    -> ""
+    }
+    show(
+      <keys
+        bind={[
+          key("d", "delete", || remove(fruits, at.get())),
+          key("q", "quit", || terminal.exit()),
+        ]}
+      >
+        <h1>Fruits</h1>
+        <div class="panes">
+          <div class="names">
+            <list filter="filter">
+              <each
+                items={fruits.get()}
+                key={|f| f.id}
+                render={|f| row(
+                  <item
+                    on_select={|| at.set(f.get().id)}
+                    on_choose={|| eaten.set(f.get().name)}
+                  >#{f.get().name}</item>,
+                )}
+              />
+            </list>
+            <when on={List.is_empty(fruits.get())}><p>All gone.</p></when>
+          </div>
+          <div class="about">#{about()}</div>
+        </div>
+        <p>eaten: #{eaten.get()}</p>
+        <help />
+      </keys>,
+    )
+  })
+}
+
+fn main() {
+  Trellis.mount(
+    || app(),
+    sheet: [
+      ("panes", style(direction: Horizontal, gap: 1)),
+      ("names", style(width: Cells(26), height: Cells(6), border: Rounded, color: Gray)),
+      ("names:focus", style(color: Cyan)),
+      ("about", style(width: Fill, border: Rounded, padding: 1)),
+    ],
+  )
+}
+
+@test
+fn a_fruit_is_removed_by_its_id() {
+  with fruits = State(FRUITS) {
+    remove(fruits, 2)
+    assert List.map(fruits.get(), |f| f.id) == [1, 3, 4, 5]
+  }
+}

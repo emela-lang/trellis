@@ -472,7 +472,7 @@ test("what was laid out before is what is laid out anew", () => {
   // Changes at random, each against the same nodes with nothing kept.
   const rules = [
     ["a", { border: "rounded", width: -1 }], ["b", { direction: "horizontal", gap: 1 }], ["c", { height: 3, align: "center" }],
-    ["d", { color: "1" }], ["d:focus", { padding: 2, color: "2" }],
+    ["d", { color: "1" }], ["d:focus", { padding: 2, color: "2" }], ["a:selected", { color: "3" }],
   ];
   let seed = 7;
   const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -486,8 +486,8 @@ test("what was laid out before is what is laid out anew", () => {
     const node = elements[random(elements.length)];
     const what = random(8);
     if (what < 3) {
-      const tag = ["div", "p", "span", "button", "keys", "viewport", "help"][random(7)];
-      const made = h(d, tag, tag === "keys" ? { bind: `${"xyz"[random(3)]}\tdo` } : tag === "button" ? { click() {} } : {}, `t${k} 牛乳`);
+      const tag = ["div", "p", "span", "button", "keys", "viewport", "help", "list", "item"][random(9)];
+      const made = h(d, tag, tag === "keys" ? { bind: `${"xyz"[random(3)]}\tdo` } : tag === "button" || tag === "item" ? { click() {} } : {}, `t${k} 牛乳`);
       node.insertBefore(made, node.firstChild);
       if (tag !== "button" && tag !== "help") elements.push(made);
     } else if (what === 3) node.setAttribute("class", "abcd"[random(4)]);
@@ -495,9 +495,154 @@ test("what was laid out before is what is laid out anew", () => {
     else if (what === 5 && node.firstChild?.tag === null) node.firstChild.data = `u${k}`;
     else new Input(d).focus(elements[random(elements.length)]);
     if (![...function* () { for (let n = d.focus; n; n = n.parentNode) yield n; }()].includes(d.root)) d.focus = null;
+    new Input(d).refocus();
+    if (d.focus?.list && random(2) === 0) new Input(d).key(["down", "up", "end"][random(3)]);
     const look = () => layout(d, 30, 12).map((l) => encode(l));
     const kept = look();
     forget(d.root);
     assert.deepEqual(kept, look(), `after ${k} changes`);
   }
+});
+
+// Lists.
+
+function listing(names, attributes = {}, height = 9) {
+  const d = document();
+  const said = [];
+  const make = (name) => h(d, "item", { click: () => said.push(`choose ${name}`), select: () => said.push(`select ${name}`) }, name);
+  const list = h(d, "list", attributes, ...names.map(make));
+  show(d, h(d, "button", { click() {} }, "top"), list, h(d, "button", { click() {} }, "end"), h(d, "help", {}));
+  const input = new Input(d);
+  const see = () => (input.refocus(), lines(d, 20, height).slice(1, -1).filter((l) => !l.startsWith("[ end")));
+  input.focus(list);
+  see();
+  const go = (...names) => (names.forEach((n) => (n.length > 1 ? input.key(n) : input.take({ text: n }), see())), see());
+  const told = () => said.splice(0);
+  return { d, list, make, input, see, go, told, at: () => plain(list.list.cursor ? [...layout(d, 20, 99).flat()].filter((c) => c.style.inverse) : []).trim() };
+}
+
+test("a list takes the lines that it needs, and tells what is chosen", () => {
+  const { d, see, go, told, at } = listing(["a", "b", "c"]);
+  assert.deepEqual(see(), ["a", "b", "c"]);
+  assert.deepEqual(told(), ["select a"]);
+  go("down", "j", "k", "enter");
+  assert.deepEqual(told(), ["select b", "select c", "select b", "choose b"]);
+  assert.equal(at(), "b");
+  // An arrow leaves it at its end, and what is chosen stays.
+  go("end", "j", "down");
+  assert.ok(d.focus.tag === "button");
+  go("up");
+  assert.ok(d.focus.tag === "list");
+  assert.equal(at(), "c");
+  assert.deepEqual(told(), ["select c"]);
+  go("home", "up");
+  assert.equal(d.focus.firstChild.data, "top");
+});
+
+test("a list scrolls to what is chosen", () => {
+  const { see, go } = listing(["a", "b", "c", "d", "e", "f"], {}, 5);
+  const bare = (all) => all.map((l) => l[0]).join("");
+  assert.equal(bare(see()), "abc");
+  assert.equal(bare(go("down", "down", "down")), "bcd");
+  assert.equal(bare(go("end")), "def");
+  assert.equal(bare(go("pageup")), "def");
+  assert.equal(bare(go("pageup")), "bcd");
+  assert.equal(bare(go("home")), "abc");
+});
+
+test("when an item is gone, the one in its place is chosen", () => {
+  const { list, make, see, go, told, at } = listing(["a", "b", "c"]);
+  go("down");
+  told();
+  list.list.cursor.remove();
+  see();
+  assert.equal(at(), "c");
+  list.list.cursor.remove();
+  see();
+  assert.equal(at(), "a");
+  assert.deepEqual(told(), ["select c", "select a"]);
+  // It stays on the item, and not on the place.
+  list.insertBefore(make("new"), list.firstChild);
+  see();
+  assert.equal(at(), "a");
+  list.textContent = "";
+  see();
+  list.insertBefore(make("z"), null);
+  see();
+  assert.deepEqual(told(), ["select z"]);
+});
+
+test("a list is filtered by words, in any case and width", () => {
+  const { d, input, see, go, told } = listing(["Green Apple", "かりん quince", "red apple", "ＡＢ"], { filter: "search" });
+  const helps = () => (see(), plain(layout(d, 40, 20).at(-1)).trimEnd());
+  assert.equal(helps(), "/ search");
+  told();
+  go("/");
+  assert.equal(helps(), "[ end ]");
+  input.take({ text: "apple" });
+  assert.deepEqual(see(), ["/apple", "Green Apple", "red apple"]);
+  // `j` and `q` are typed, and the arrows choose.
+  go("down");
+  input.take({ text: " g" });
+  assert.deepEqual(see(), ["/apple g", "Green Apple"]);
+  assert.deepEqual(told(), ["select red apple", "select Green Apple"]);
+  go("enter");
+  assert.deepEqual(told(), []);
+  go("enter");
+  assert.deepEqual(told(), ["choose Green Apple"]);
+  go("esc");
+  assert.equal(see().length, 4);
+  go("/");
+  input.take({ text: "ab" });
+  assert.deepEqual(see(), ["/ab", "ＡＢ"]);
+  input.take({ text: "x" });
+  assert.deepEqual(see(), ["/abx"]);
+  assert.ok(d.focus.tag === "list");
+  go("backspace", "enter", "esc");
+  assert.equal(see().length, 4);
+});
+
+test("a filter looks at an item again when its text is another one", () => {
+  const { list, input, see, go } = listing(["one", "two"], { filter: "search" });
+  go("/");
+  input.take({ text: "one" });
+  list.lastChild.firstChild.data = "one more";
+  assert.deepEqual(see(), ["/one", "one", "one more"]);
+});
+
+test("a click chooses, and a second one is Enter", () => {
+  const { d, list, input, see, told } = listing(["a", "b"]);
+  input.focus(d.root.firstChild);
+  told();
+  const click = () => (input.click(hit(layout(d, 20, 9), 0, 2)), see());
+  click();
+  assert.ok(d.focus === list);
+  assert.deepEqual(told(), ["select b"]);
+  click();
+  assert.deepEqual(told(), ["choose b"]);
+});
+
+test("the program can choose an item", () => {
+  const { list, see, told, at } = listing(["a", "b"]);
+  told();
+  list.lastChild.setAttribute("selected", "");
+  see();
+  assert.equal(at(), "b");
+  assert.deepEqual(told(), ["select b"]);
+});
+
+test("the keys around a list work, but for those that it takes", () => {
+  const d = document();
+  const log = [];
+  const list = h(d, "list", { filter: "search" }, h(d, "item", { click() {} }, "a"), h(d, "item", { click() {} }, "b"));
+  show(d, bound(d, log, "d\tdelete\nj\tnever\nesc\tback", list), h(d, "help", {}));
+  const input = new Input(d);
+  input.refocus();
+  assert.equal(helpOf(d).trimEnd(), "/ search • d delete • esc back");
+  input.take({ text: "d" });
+  input.take({ text: "/" });
+  input.take({ text: "d" });
+  input.key("esc");
+  input.key("esc");
+  assert.deepEqual(log, ["d", "esc"]);
 });
