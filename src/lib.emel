@@ -1,0 +1,286 @@
+# Trellis: pages of Calyx in a terminal.
+#
+# The components of Calyx are shown as they are: an entry calls `Trellis.mount` in place of
+# `Calyx.mount`, and a sheet has the looks that CSS has on a page. What only a terminal has, such as
+# `keys`, uses the effect `Terminal`, so that it cannot be shown on a page by mistake.
+
+import Calyx
+import Calyx.{Attribute, Element, Named, Node, On, Root}
+import Std.Task.{Tasks}
+
+@external
+type Screen
+
+@external(js, "./terminal.mjs", "sheet")
+fn js_sheet() -> Screen
+
+@external(js, "./terminal.mjs", "rule")
+fn js_rule(
+  screen: Screen,
+  class: String,
+  direction: String,
+  gap: Int,
+  padding: Int,
+  border: String,
+  color: String,
+  background: String,
+  bold: Bool,
+  dim: Bool,
+  italic: Bool,
+  underline: Bool,
+  inverse: Bool,
+  strike: Bool,
+) -> ()
+
+@external(js, "./terminal.mjs", "start")
+fn js_start(screen: Screen) -> Root uses { ProcessHost }
+
+@external(js, "./terminal.mjs", "next")
+suspend fn js_next() -> () uses { ProcessHost }
+
+@external(js, "./terminal.mjs", "press")
+fn js_press() -> () uses { ProcessHost }
+
+@external(js, "./terminal.mjs", "exit")
+fn js_exit() -> () uses { ProcessHost }
+
+@external(js, "./terminal.mjs", "exited")
+suspend fn js_exited() -> () uses { ProcessHost }
+
+@external(js, "./terminal.mjs", "stop")
+fn js_stop() -> () uses { ProcessHost }
+
+## What only a terminal has. A component that uses it cannot be shown by `Calyx.mount`, which is a
+## compile error.
+pub effect Terminal {
+  ## Leaves the page: `mount` returns.
+  fn exit() -> ()
+}
+
+## How the children of an element are laid out.
+pub enum Direction {
+  ## Texts and what is inside a line, such as `span` and `button`, beside one another, and the
+  ## others below one another.
+  Flow
+  Horizontal
+  Vertical
+}
+
+pub enum Border {
+  NoBorder
+  Single
+  Rounded
+  Double
+}
+
+pub enum Color {
+  ## That of the element around.
+  Inherit
+  Black
+  Red
+  Green
+  Yellow
+  Blue
+  Magenta
+  Cyan
+  White
+  Gray
+  ## 0 to 255, of the palette of 256 colors.
+  Palette(Int)
+  Rgb(Int, Int, Int)
+}
+
+## The look of a class. `style` makes one.
+pub type Style(
+  direction: Direction,
+  gap: Int,
+  padding: Int,
+  border: Border,
+  color: Color,
+  background: Color,
+  bold: Bool,
+  dim: Bool,
+  italic: Bool,
+  underline: Bool,
+  inverse: Bool,
+  strike: Bool,
+)
+
+## `gap` is the lines, or the columns when it is `Horizontal`, between the children. `padding` is the
+## columns at both sides. What is left out stays as the tag, the element around or another class of
+## the element has it.
+pub fn style(
+  direction: Direction = Flow,
+  gap: Int = 0,
+  padding: Int = 0,
+  border: Border = NoBorder,
+  color: Color = Inherit,
+  background: Color = Inherit,
+  bold: Bool = False,
+  dim: Bool = False,
+  italic: Bool = False,
+  underline: Bool = False,
+  inverse: Bool = False,
+  strike: Bool = False,
+) -> Style {
+  Style(
+    direction:,
+    gap:,
+    padding:,
+    border:,
+    color:,
+    background:,
+    bold:,
+    dim:,
+    italic:,
+    underline:,
+    inverse:,
+    strike:,
+  )
+}
+
+effect Session {
+  fn root() -> Root
+  suspend fn next() -> ()
+  fn press() -> ()
+  suspend fn exited() -> ()
+}
+
+dyn handler Opened(sheet: List[(String, Style)]) -> Session + Terminal {
+  screen = js_sheet()
+  List.each(sheet, |(class, style)| add(screen, class, style))
+  root = js_start(screen)
+  provide {
+    fn root() { root }
+    fn next() { js_next() }
+    fn press() { js_press() }
+    fn exited() { js_exited() }
+    fn exit() { js_exit() }
+    release { js_stop() }
+  }
+}
+
+fn add(screen: Screen, class: String, s: Style) {
+  js_rule(
+    screen,
+    class,
+    s.direction match {
+      Flow       -> ""
+      Horizontal -> "horizontal"
+      Vertical   -> "vertical"
+    },
+    s.gap,
+    s.padding,
+    s.border match {
+      NoBorder -> ""
+      Single   -> "single"
+      Rounded  -> "rounded"
+      Double   -> "double"
+    },
+    code(s.color),
+    code(s.background),
+    s.bold,
+    s.dim,
+    s.italic,
+    s.underline,
+    s.inverse,
+    s.strike,
+  )
+}
+
+## What follows the 3 of a color, or the 4 of a background, in SGR.
+fn code(color: Color) -> String {
+  color match {
+    Inherit      -> ""
+    Black        -> "0"
+    Red          -> "1"
+    Green        -> "2"
+    Yellow       -> "3"
+    Blue         -> "4"
+    Magenta      -> "5"
+    Cyan         -> "6"
+    White        -> "7"
+    Gray         -> "8;5;8"
+    Palette(n)   -> "8;5;#{n}"
+    Rgb(r, g, b) -> "8;2;#{r};#{g};#{b}"
+  }
+}
+
+## Shows `node` in the terminal until Ctrl-C or `exit`. Then its components are taken off, and the
+## terminal is as it was. `sheet` has the look of each class. A name that ends with `:focus`, such as
+## `pane:focus`, is for an element of the class while the focus is on it or in it. When two that
+## apply differ, the one that is later in `sheet` wins. It is a defect when the standard input or
+## output is not a terminal.
+pub fn mount[V: Immediate, H](
+  node: fn() -> Node[V, { Terminal, H }] fails {} uses { V },
+  sheet: List[(String, Style)] = [],
+) -> () uses { Async, Io, ProcessHost, V, H } {
+  with session = Opened(sheet), drawing = Calyx.PageDrawing, tasks = Tasks() {
+    tasks.start(|| {
+      with Terminal by session { Calyx.mount_on(session.root(), node) }
+    })
+    # One key at a time, each on the page that the one before it left. Otherwise a field that writes
+    # its value back would take away what was typed since.
+    tasks.start(|| {
+      loop turn() {
+        session.next()
+        session.press()
+        drawing.wait(50)
+        turn()
+      }
+    })
+    session.exited()
+  }
+}
+
+# Keys.
+
+## What some keys do. `key` makes one.
+pub type Binding[H](keys: String, help: String, run: fn() -> () fails {} uses { H })
+
+## `keys` are the names of keys with a space between them, each of which calls `run`. `help` says what
+## that does, for `help`, which does not show it when it is empty.
+##
+## The name of a key that types a character is that character: `q`, `G`, `?`. The others are `up`,
+## `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `insert`, `delete`, `backspace`,
+## `enter`, `tab`, `space`, `esc` and `f1` to `f12`. `ctrl+`, `alt+` and `shift+` come before a name
+## in this order: `ctrl+s`, `alt+enter`, `shift+tab`. Another name is a defect when it is drawn, and
+## so is one that a terminal cannot tell from another key, such as `ctrl+i`, or `ctrl+c`, which
+## always leaves.
+pub fn key[H](keys: String, help: String, run: fn() -> () fails {} uses { H }) -> Binding[H] {
+  Binding(keys:, help:, run:)
+}
+
+## Its children, with keys that work while the focus is in it. A key goes to the element that has the
+## focus first, and then to each `keys` around it, from the inside, until one has it in `bind`. So a
+## `q` in a text field is typed. When nothing in it can have the focus, it can have it itself.
+##
+##   <keys bind={[key("up k", "up", || move(-1)), key("q", "quit", || terminal.exit())]}>
+pub fn keys[V: Immediate, H](
+  class: fn() -> String fails {} uses { V } = || "",
+  bind: fn() -> List[Binding[{ Terminal, H }]] fails {} uses { V },
+  children: List[fn() -> Node[V, { Terminal, H }] fails {} uses { V }],
+) -> Node[V, { Terminal, H }] {
+  Element(
+    tag: "keys",
+    attributes: [
+      Named("class", class),
+      Named("bind", || List.map(bind(), |b| "#{b.keys}\t#{b.help}") |> List.join("\n")),
+      On("keydown", || {
+        all = bind()
+        |name| List.find(all, |b| List.any(String.split(b.keys, " "), |k| k == name)) match {
+          Some(b) -> (b.run)()
+          None    -> ()
+        }
+      }),
+    ],
+    children:,
+  )
+}
+
+## The keys that work where the focus is, and what they do, on one line.
+pub fn help[V: Immediate, H](
+  class: fn() -> String fails {} uses { V } = || "",
+) -> Node[V, { Terminal, H }] {
+  Element(tag: "help", attributes: [Named("class", class)], children: [])
+}

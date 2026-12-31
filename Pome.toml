@@ -1,0 +1,20 @@
+[pome]
+name = "github.com/emela-lang/trellis"
+version = "0.1.0"
+emela = "0.30.0"
+module = "Trellis"
+license = "MIT"
+
+[dependencies]
+"github.com/emela-lang/calyx" = "v0.1.0"
+
+# Until a version of Calyx with `mount_on` is out.
+[replace]
+"github.com/emela-lang/calyx" = { path = "../calyx" }
+
+[external]
+allow = ["github.com/emela-lang/calyx"]
+
+[experimental]
+markup = true
+default-arguments = true

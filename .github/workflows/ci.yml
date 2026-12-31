@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  EMELA_VERSION: 0.30.0
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: trellis
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: trellis
+      # `Pome.toml` takes it from `../calyx`.
+      - uses: actions/checkout@v4
+        with:
+          repository: emela-lang/calyx
+          path: calyx
+      - uses: emela-lang/setup-emela@v1
+        with:
+          version: ${{ env.EMELA_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: emela pome install && emela fmt --check && emela check
+      - run: node --test test/screen.test.mjs
+      - name: Build the examples
+        run: |
+          for app in examples/todo examples/keys; do
+            (cd "$app" && emela pome install && emela fmt --check && emela build)
+          done
+      - run: emela test
+        working-directory: trellis/examples/todo
+      - name: Use the examples in a terminal
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pyte==0.8.2
+          "$RUNNER_TEMP/venv/bin/python" test/terminal.py

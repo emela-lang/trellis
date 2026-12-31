@@ -1,0 +1,70 @@
+# Two panes with keys of their own, and keys for all of it.
+
+import Calyx.Html.{button, div, input, p}
+import Calyx.{Node, ReactiveState, part, show, text}
+import Std.Process.{Process, Stdout}
+import Std.State.{State}
+import Trellis
+import Trellis.{Cyan, Gray, Horizontal, Rounded, Terminal, help, key, keys, style}
+
+const FRUITS: List[String] = ["apple", "quince", "medlar"]
+
+fn move(at: use State[Int], by: Int) {
+  at.update(|n| Int.max(0, Int.min(List.length(FRUITS) - 1, n + by)))
+}
+
+fn app[V: Immediate, H]() -> Node[V, { Terminal, H }] {
+  part(|| {
+    terminal <- Terminal
+    scoped with at = ReactiveState(0), count = ReactiveState(0), name = ReactiveState("")
+    line = |n: Int| if at.get() == n { "chosen" } else { "" }
+    fruit = |n: Int| List.get(FRUITS, n) |> Option.or("")
+    show(
+      <keys bind={[key("q ctrl+q", "quit", || terminal.exit())]}>
+        <div class="panes">
+          <keys
+            class="pane"
+            bind={[key("up k", "up", || move(at, -1)), key("down j", "down", || move(at, 1))]}
+          >
+            <p class={line(0)}>#{fruit(0)}</p>
+            <p class={line(1)}>#{fruit(1)}</p>
+            <p class={line(2)}>#{fruit(2)}</p>
+          </keys>
+          <keys
+            class="pane"
+            bind={[
+              key("+", "more", || count.update(|n| n + 1)),
+              key("-", "less", || count.update(|n| n - 1)),
+              key("backspace", "", || count.set(0)),
+            ]}
+          >
+            <p>count: #{count.get()}</p>
+          </keys>
+        </div>
+        <input value={name.get()} placeholder="Name" on_input={|s| name.set(s)} />
+        <p>name: #{name.get()}.</p>
+        <div>
+          <button on_click={|| terminal.exit()}>Quit</button>
+          <button on_click={|| panic("broken")}>Break</button>
+        </div>
+        <help class="help" />
+      </keys>,
+    )
+  })
+}
+
+fn main() {
+  with Process() {
+    out <- Stdout
+    Trellis.mount(
+      || app(),
+      sheet: [
+        ("panes", style(direction: Horizontal, gap: 1)),
+        ("pane", style(border: Rounded, padding: 1, color: Gray)),
+        ("pane:focus", style(color: Cyan)),
+        ("chosen", style(inverse: True)),
+      ],
+    )
+    out.print_line("bye")
+  }
+}

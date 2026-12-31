@@ -1,0 +1,99 @@
+import Calyx
+import Calyx.Html.{button, checkbox, div, form, h1, input, li, p, span, submit, ul}
+import Calyx.{Node, ReactiveState, ReadState, each, part, row, show, text, when}
+import Std.Clock.{Clock, SystemClock}
+import Std.State.{State}
+import Trellis
+import Trellis.{Cyan, Rounded, style}
+
+type Todo(id: Int, title: String, done: Bool) derive Eq
+
+# These take an ordinary `State`, so a test needs no page.
+
+pub fn add(todos: use State[List[Todo]], title: String) {
+  if title != "" {
+    all = todos.get()
+    id = List.fold(all, 0, |n, t| if t.id > n { t.id } else { n }) + 1
+    todos.set(List.append(all, [Todo(id:, title:, done: False)]))
+  }
+}
+
+pub fn set_done(todos: use State[List[Todo]], id: Int, done: Bool) {
+  todos.update(|all| List.map(all, |t| if t.id == id { Todo(done:, ..t) } else { t }))
+}
+
+pub fn remove(todos: use State[List[Todo]], id: Int) {
+  todos.update(|all| List.filter(all, |t| t.id != id))
+}
+
+fn app[V: Immediate, H]() -> Node[V, { Clock, H }] {
+  part(|| {
+    clock <- Clock
+    scoped with todos = ReactiveState([Todo(1, "water the plants", False), Todo(2, "read", True)])
+    scoped with draft = ReactiveState(""), saving = ReactiveState(False)
+    save = || {
+      # As if a server took a while.
+      saving.set(True)
+      clock.sleep(300)
+      add(todos, draft.get())
+      draft.set("")
+      saving.set(False)
+    }
+    left = || List.length(List.filter(todos.get(), |t| !t.done))
+    show(
+      <div class="todo">
+        <h1>Todos</h1>
+        <form on_submit={save}>
+          <input value={draft.get()} placeholder="What next?" on_input={|s| draft.set(s)} />
+          <submit disabled={saving.get()}>#{if saving.get() { "Saving" } else { "Add" }}</submit>
+        </form>
+        <ul>
+          <each
+            items={todos.get()}
+            key={|t| t.id}
+            render={|todo| row(
+              <li>
+                <checkbox
+                  checked={todo.get().done}
+                  on_change={|done| set_done(todos, todo.get().id, done)}
+                />
+                <span class={if todo.get().done { "done" } else { "" }}>#{todo.get().title}</span>
+                <button on_click={|| remove(todos, todo.get().id)}>Remove</button>
+              </li>,
+            )}
+          />
+        </ul>
+        <when on={List.is_empty(todos.get())}><p class="empty">Nothing to do.</p></when>
+        <p class="left">#{left()} left</p>
+      </div>,
+    )
+  })
+}
+
+@export(js, "start")
+pub fn start() {
+  with SystemClock { Calyx.mount(|| app()) }
+}
+
+# The same app in a terminal: `emela run`.
+fn main() {
+  with SystemClock {
+    Trellis.mount(
+      || app(),
+      sheet: [
+        ("todo", style(border: Rounded, padding: 1)),
+        ("done", style(strike: True, dim: True)),
+        ("left", style(color: Cyan)),
+      ],
+    )
+  }
+}
+
+@test
+fn a_new_todo_gets_the_next_id() {
+  with todos = State([Todo(4, "a", True)]) {
+    add(todos, "b")
+    add(todos, "")
+    assert todos.get() == [Todo(4, "a", True), Todo(5, "b", False)]
+  }
+}
