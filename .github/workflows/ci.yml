@@ -37,11 +37,13 @@ jobs:
       - run: node --test test/screen.test.mjs
       - name: Build the examples
         run: |
-          for app in examples/todo examples/keys examples/pager; do
+          for app in examples/todo examples/keys examples/pager examples/list; do
             (cd "$app" && emela pome install && emela fmt --check && emela build)
           done
       - run: emela test
         working-directory: trellis/examples/todo
+      - run: emela test
+        working-directory: trellis/examples/list
       - name: Use the examples in a terminal
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

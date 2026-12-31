@@ -28,7 +28,7 @@ export const widthOf = (box) => {
   for (const line of box) n = Math.max(n, lengthOf(line));
   return n;
 };
-export const blank = (n, style) => (n > 0 ? cells(" ".repeat(n), { background: style.background }) : []);
+export const blank = (n, style) => (n > 0 ? cells(" ".repeat(n), { background: style.background, inverse: style.inverse }) : []);
 
 export function clip(line, width) {
   let used = 0;

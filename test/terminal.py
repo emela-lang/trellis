@@ -20,6 +20,7 @@ import pyte
 ROOT = Path(__file__).resolve().parents[1]
 TODO = ROOT / "examples/todo/target/emela/js/main.mjs"
 APP = ROOT / "examples/keys/target/emela/js/main.mjs"
+LIST = ROOT / "examples/list/target/emela/js/main.mjs"
 PAGER = ROOT / "examples/pager/target/emela/js/main.mjs"
 LEAVE = b"\x1b[?1049l"
 
@@ -157,6 +158,28 @@ def pager():
         assert t.ends(0) == ""
 
 
+def fruits():
+    t = Terminal(LIST)
+    t.shows("りんご apple", "びわ loquat", "The core", "/ filter • d delete • q quit", without=("いちご",))
+    t.send("jj\r")
+    t.shows("Best when it is picked", "eaten: なし pear")
+    # The item after it takes its place, and the pane shows it.
+    t.send("d")
+    t.shows("It blooms in autumn", without=("│ なし pear",))
+    t.send("/")
+    t.send("りん")
+    t.shows("/りん", "かりん quince", "The core", without=("びわ",))
+    t.until(lambda: (t.screen.cursor.y, t.screen.cursor.x) == (2, 6), "the cursor after the filter")
+    t.send("\x1b[B\r\r")
+    t.shows("eaten: かりん quince", "Hard and sour")
+    t.send("\x1b")
+    t.shows("びわ loquat")
+    t.send("dddd")
+    t.shows("All gone.", without=("びわ", "blooms"))
+    t.send("\x03")
+    assert t.ends(0) == ""
+
+
 def defect():
     t = Terminal(APP)
     t.shows("[ Break ]")
@@ -176,6 +199,6 @@ def no_terminal():
     assert done.returncode == 101 and "not a terminal" in done.stderr and "\x1b" not in done.stdout, done
 
 
-for test in (todo, keys, pager, defect, terminated, no_terminal):
+for test in (todo, keys, pager, fruits, defect, terminated, no_terminal):
     test()
     print(f"ok {test.__name__}")

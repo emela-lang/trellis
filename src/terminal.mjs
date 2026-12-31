@@ -3,8 +3,8 @@
 import { Keys } from "./keys.mjs";
 import { caretOf, encode, hit, layout, nearest, viewAt } from "./layout.mjs";
 import {
-  SCROLLING, ScreenDocument, all, around, isCheckbox, isDisabled, isField, isPane, isUsable, isViewport, scroll, stopsOf,
-  takes,
+  SCROLLING, ScreenDocument, all, around, isCheckbox, isDisabled, isField, isPane, isUsable, isViewport, listOf, scroll,
+  stopsOf, takes,
 } from "./screen.mjs";
 import { graphemes } from "./text.mjs";
 
@@ -23,17 +23,32 @@ export class Input {
   // An element that was disabled keeps the focus. When it is gone, what is in its place gets it.
   refocus() {
     const { document } = this;
+    this.#lists();
     let stops = stopsOf(document);
     // A pane gives the focus to what came into it.
     const { focus } = document;
     if (focus !== null && isPane(focus)) {
-      document.focus = null;
-      stops = stopsOf(document);
+      stops = stopsOf(document, null);
       document.focus = stops.includes(focus) ? focus : (stops.find((n) => [...around(n)].includes(focus)) ?? null);
     }
     if (!stops.includes(document.focus)) document.focus = stops[Math.min(this.at, stops.length - 1)] ?? null;
     this.at = Math.max(0, stops.indexOf(document.focus));
     return stops;
+  }
+  // The program is told of each item that is chosen, also of the first one.
+  #lists() {
+    const { lists, root } = this.document;
+    for (const ref of lists) {
+      const node = ref.deref();
+      if (node === undefined) lists.delete(ref);
+      else if ([...around(node)].includes(root)) {
+        const { list } = node;
+        list.sync();
+        if (list.cursor === list.told) continue;
+        list.told = list.cursor;
+        if (list.cursor !== null) fire(list.cursor, "select");
+      }
+    }
   }
   focus(node) {
     this.document.focus = node;
@@ -52,9 +67,10 @@ export class Input {
     this.refocus();
     if (text === undefined) return void this.key(name);
     const { focus } = this.document;
-    if (focus !== null && isField(focus) && !isDisabled(focus)) {
+    if (focus !== null && (focus.list?.typing || isField(focus)) && !isDisabled(focus)) {
       this.reveal();
-      return void this.#edit(focus, "", text);
+      this.#edit(focus, "", text);
+      return void this.#lists();
     }
     if (pasted) return;
     const [first, ...rest] = graphemes(text);
@@ -67,7 +83,8 @@ export class Input {
     if (focus === null) return;
     if (takes(focus, name)) {
       this.reveal();
-      if (isField(focus)) this.#edit(focus, name);
+      if (focus.list) this.#choose(focus, name);
+      else if (isField(focus)) this.#edit(focus, name);
       else this.activate(focus);
       return;
     }
@@ -81,6 +98,35 @@ export class Input {
       this.focus(stops[(this.at + step) % stops.length]);
     } else if (name === "left" || name === "right") this.#move(focus, name);
   }
+  // A key in a list.
+  #choose(node, name) {
+    const { list } = node;
+    const { shown, at, typing } = list;
+    const page = Math.max(1, Math.floor((node.height * shown.length) / Math.max(1, node.content.length)) - 1);
+    const go = (to) => list.move(shown[Math.max(0, Math.min(shown.length - 1, to))] ?? null);
+    if (name === "esc") {
+      list.typing = false;
+      node.type_in("", 0);
+    } else if (name === "enter") {
+      // The first one ends the filter, so that the keys of the program work on what it left.
+      if (typing) list.typing = false;
+      else if (list.cursor !== null) fire(list.cursor, "click");
+      node.changed();
+    } else if (name === "/" && !typing) {
+      list.typing = true;
+      node.type_in(node.value ?? "", graphemes(node.value ?? "").length);
+    } else if (name === "up" || name === "down" || (!typing && (name === "k" || name === "j"))) {
+      const step = name === "up" || name === "k" ? -1 : 1;
+      if (shown[at + step] !== undefined) go(at + step);
+      // Past its end, an arrow leaves the list.
+      else if (name.length > 1) this.#move(node.parentNode, name, node);
+    } else if (name === "pageup") go(at - page);
+    else if (name === "pagedown") go(at + page);
+    else if (typing) this.#edit(node, name, graphemes(name).length === 1 ? name : undefined);
+    else if (name === "home") go(0);
+    else if (name === "end") go(shown.length - 1);
+    this.#lists();
+  }
   #scroll(from, name) {
     if (name === "up" || name === "down") return this.#move(from, name);
     const by = { pageup: -1, pagedown: 1, home: -Infinity, end: Infinity }[name];
@@ -92,9 +138,8 @@ export class Input {
   // Moves the focus to what is nearest in a direction, first in the viewport around `from` and then
   // in those around it. One that has more to show scrolls by a line, until what is next is on the
   // screen.
-  #move(from, name) {
+  #move(from, name, inner = null) {
     const step = { up: -1, down: 1, left: 0, right: 0 }[name];
-    let inner = null;
     for (const view of around(from)) {
       if (!isViewport(view)) continue;
       const next = nearest(view.content, [this.document.focus, inner], stopsOf(this.document), name);
@@ -110,6 +155,16 @@ export class Input {
     for (const node of around(view)) if (isViewport(node) && scroll(node, step * WHEEL)) return;
   }
   click(node) {
+    // The first click chooses an item, and one on the chosen item is as Enter.
+    const list = node?.tag === "item" ? listOf(node) : null;
+    if (list !== null) {
+      this.refocus();
+      const chosen = list.cursor === node && this.document.focus === list.node;
+      list.move(node);
+      this.focus(list.node);
+      if (chosen) fire(node, "click");
+      return;
+    }
     if (!this.refocus().includes(node) || isDisabled(node)) return;
     this.focus(node);
     if (isUsable(node) && !isField(node)) this.activate(node);

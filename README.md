@@ -92,9 +92,35 @@ Tab scrolls to the element that it goes to. With `follow={True}`, a viewport sta
 more comes. A `keys` in a viewport can bind these keys, and one around it does not get them.
 `examples/pager` shows a file.
 
+## Lists
+
+```emela
+<list filter="search">
+  <each
+    items={todos.get()}
+    key={|t| t.id}
+    render={|t| row(
+      <item on_select={|| at.set(t.get().id)} on_choose={|| open(t.get().id)}>#{t.get().title}</item>,
+    )}
+  />
+</list>
+```
+
+- One `item` of a `list` is chosen: Up, Down, `k`, `j`, PageUp, PageDown, Home, End or a click.
+  `on_select` tells of each one that is, also of the first, and of the next one when it is gone.
+- Enter, or a click on the chosen one, calls `on_choose`.
+- With a `filter`, `/` begins to filter the items by the words in them, Enter ends the typing and Esc
+  the filter. The program has nothing to do for it. `filter` is what `<help />` says of it.
+- The list has the focus as one element, and nothing in an `item` can have it. Up at the first item
+  and Down at the last one leave the list.
+- In a sheet, `name:selected` is the look of the chosen item of the class `name`.
+
+A menu needs no `each`: write each `<item>`. `examples/list` has a list beside a pane that shows the
+chosen item.
+
 ## Not there yet
 
-- Lists, tables, text areas and selects, spinners and progress bars. The columns of a `<table>` are
+- Tables, pages of a list, text areas and selects, spinners and progress bars. The columns of a `<table>` are
   not aligned.
 - Scrolling to the left and to the right.
 
@@ -108,5 +134,6 @@ node --test test/screen.test.mjs
 (cd examples/todo && emela pome install && emela test && emela build)
 (cd examples/keys && emela pome install && emela build)
 (cd examples/pager && emela pome install && emela build)
+(cd examples/list && emela pome install && emela test && emela build)
 python test/terminal.py # needs pyte
 ```
