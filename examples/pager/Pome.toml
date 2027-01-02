@@ -1,0 +1,19 @@
+[pome]
+name = "github.com/emela-lang/trellis/examples/pager"
+version = "0.0.0"
+emela = "0.30.0"
+
+[dependencies]
+"github.com/emela-lang/calyx" = "v0.1.0"
+"github.com/emela-lang/trellis" = "v0.1.0"
+
+[replace]
+"github.com/emela-lang/calyx" = { path = "../../../calyx" }
+"github.com/emela-lang/trellis" = { path = "../.." }
+
+[external]
+allow = ["github.com/emela-lang/calyx", "github.com/emela-lang/trellis"]
+
+[experimental]
+markup = true
+default-arguments = true

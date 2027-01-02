@@ -47,7 +47,7 @@ export const shownName = (name) => name.replace(/(up|down|left|right)$/, (base, 
 // Splits what a terminal sends. A sequence can come in several pieces.
 export class Keys {
   constructor(emit) {
-    // { name } for a key, { text } for what was typed, with `pasted` if it was, { click } for a click
+    // { name } for a key, { text } for what was typed, with `pasted` if it was, { click } and { wheel } with a place
     this.emit = emit;
     this.rest = "";
     this.timer = null;
@@ -82,8 +82,10 @@ export class Keys {
     if (rest[0] === "\x1b") {
       const sequence = /^\x1b(?:\[[0-?]*[ -/]*[@-~]|O[@-~])/.exec(rest)?.[0];
       if (sequence !== undefined) {
-        const mouse = /^\x1b\[<0;(\d+);(\d+)M$/.exec(sequence);
-        if (mouse !== null) this.emit({ click: { x: mouse[1] - 1, y: mouse[2] - 1 } });
+        const mouse = /^\x1b\[<(0|64|65);(\d+);(\d+)M$/.exec(sequence);
+        const at = mouse && { x: mouse[2] - 1, y: mouse[3] - 1 };
+        if (mouse?.[1] === "0") this.emit({ click: at });
+        else if (mouse !== null) this.emit({ wheel: { ...at, step: mouse[1] === "64" ? -1 : 1 } });
         else tell(sequenceName(sequence));
         return take(sequence.length);
       }
